@@ -280,15 +280,22 @@
       let supaChannel = null;
       let supaSyncTimer = null;
       let supaStatus = 'local'; // 'local' | 'connected' | 'syncing' | 'error'
+      let lastSupaError = '';
+      const DEFAULT_SUPA_URL = 'https://qellyntacikqnazsfgjy.supabase.co';
+      const DEFAULT_SUPA_KEY = 'sb_publishable_0LRBdaVfryLCqqSwoyuoUQ_SYtFiC3d';
 
       function loadSupaCfg() {
         try {
           const raw = localStorage.getItem(SUPA_CFG_KEY);
-          if (!raw) return { url: '', anonKey: '', clubId: 'club-principal' };
+          if (!raw) return { url: DEFAULT_SUPA_URL, anonKey: DEFAULT_SUPA_KEY, clubId: 'club-principal' };
           const c = JSON.parse(raw);
-          return { url: (c.url || '').trim(), anonKey: (c.anonKey || '').trim(), clubId: (c.clubId || 'club-principal').trim() || 'club-principal' };
+          return {
+            url: (c.url || DEFAULT_SUPA_URL).trim(),
+            anonKey: (c.anonKey || DEFAULT_SUPA_KEY).trim(),
+            clubId: (c.clubId || 'club-principal').trim() || 'club-principal'
+          };
         } catch (e) {
-          return { url: '', anonKey: '', clubId: 'club-principal' };
+          return { url: DEFAULT_SUPA_URL, anonKey: DEFAULT_SUPA_KEY, clubId: 'club-principal' };
         }
       }
 
@@ -366,14 +373,20 @@
             updated_at: new Date().toISOString()
           });
           if (error) throw error;
+          lastSupaError = '';
           supaStatus = 'connected';
           updateCloudBadge();
           if (!silent) toast('Datos sincronizados con Supabase correctamente.');
           return true;
         } catch (e) {
+          lastSupaError = (e && (e.message || e.error_description || e.details)) ? String(e.message || e.error_description || e.details) : String(e);
           supaStatus = 'error';
           updateCloudBadge();
-          if (!silent) toast('Error al subir a Supabase: ' + (e.message || 'verificá URL, Key y el script SQL.'), 'error');
+          if (currentView === 'config' && uiState.cfgTab === 'nube') {
+            renderConfig(document.getElementById('mainContent'));
+            lucide.createIcons();
+          }
+          if (!silent) toast('Error al subir a Supabase: ' + lastSupaError, 'error');
           return false;
         }
       }
@@ -390,31 +403,72 @@
             .eq('id', cfg.clubId)
             .maybeSingle();
           if (error) throw error;
-          if (!data || !data.payload) {
+          let importedSocios = 0;
+          if (data && data.payload) {
+            const def = createDefaultDB();
+            db = Object.assign(def, data.payload, {
+              club: Object.assign(def.club, data.payload.club || {}),
+              catalogos: Object.assign(def.catalogos, data.payload.catalogos || {}),
+              counters: Object.assign(def.counters, data.payload.counters || {})
+            });
+          }
+          // También traer socios importados directamente en la tabla SQL public.socios
+          const socRes = await supaClient.from('socios').select('*');
+          if (!socRes.error && Array.isArray(socRes.data) && socRes.data.length > 0) {
+            const existingIds = new Set(db.socios.map(x => x.id));
+            const existingNros = new Set(db.socios.map(x => x.nroSocio));
+            socRes.data.forEach(row => {
+              if (!existingIds.has(row.id) && !existingNros.has(row.nro_socio)) {
+                db.socios.push({
+                  id: row.id,
+                  nroSocio: row.nro_socio || '',
+                  categoria: row.categoria || 'Activo',
+                  apellido: row.apellido || '',
+                  nombre: row.nombre || '',
+                  dni: row.dni || '',
+                  fechaNac: row.fecha_nac || '',
+                  celular: row.celular || '',
+                  email: row.email || '',
+                  domicilio: row.domicilio || '',
+                  formaPago: row.forma_pago || 'Efectivo',
+                  estado: row.estado || 'Activo',
+                  cobertura: row.cobertura || '',
+                  aptoMedico: row.apto_medico || 'No',
+                  grupoTitularId: row.grupo_titular_id || '',
+                  parentesco: row.parentesco || '',
+                  esTitularGrupo: !!row.es_titular_grupo,
+                  altaFecha: row.alta_fecha || todayISO()
+                });
+                importedSocios++;
+              }
+            });
+          }
+          if ((!data || !data.payload) && importedSocios === 0) {
+            lastSupaError = '';
             supaStatus = 'connected';
             updateCloudBadge();
-            if (!silent) toast('Conectado. Todavía no había datos guardados para este ID de club.', 'info');
+            if (!silent) toast('Conectado a Supabase. Todavía no había datos guardados para este club.', 'info');
             return false;
           }
-          const def = createDefaultDB();
-          db = Object.assign(def, data.payload, {
-            club: Object.assign(def.club, data.payload.club || {}),
-            catalogos: Object.assign(def.catalogos, data.payload.catalogos || {}),
-            counters: Object.assign(def.counters, data.payload.counters || {})
-          });
           try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); } catch (e) {}
+          lastSupaError = '';
           supaStatus = 'connected';
           updateCloudBadge();
-          if (!silent) toast('Datos descargados desde Supabase.');
+          if (!silent) toast(importedSocios > 0 ? `Datos descargados (+${importedSocios} socios de la tabla SQL).` : 'Datos descargados desde Supabase.');
           if (currentUser) {
             populateCajaSelects();
             navigate(currentView);
           }
           return true;
         } catch (e) {
+          lastSupaError = (e && (e.message || e.error_description || e.details)) ? String(e.message || e.error_description || e.details) : String(e);
           supaStatus = 'error';
           updateCloudBadge();
-          if (!silent) toast('Error al descargar de Supabase: ' + (e.message || 'verificá configuración.'), 'error');
+          if (currentView === 'config' && uiState.cfgTab === 'nube') {
+            renderConfig(document.getElementById('mainContent'));
+            lucide.createIcons();
+          }
+          if (!silent) toast('Error al descargar de Supabase: ' + lastSupaError, 'error');
           return false;
         }
       }
@@ -935,6 +989,7 @@
                 `).join('')}
               </div>
               <div class="flex flex-wrap gap-2">
+                <label class="btn-secondary text-xs cursor-pointer"><i data-lucide="upload" class="w-3.5 h-3.5"></i> Importar CSV<input type="file" id="inpImportSociosCsv" accept=".csv" class="hidden" /></label>
                 <button type="button" id="btnExportSocios" class="btn-secondary text-xs"><i data-lucide="download" class="w-3.5 h-3.5"></i> Exportar CSV</button>
                 <button type="button" id="btnAddSocio" class="btn-teal text-xs"><i data-lucide="plus" class="w-3.5 h-3.5"></i> Agregar Socio</button>
               </div>
@@ -1010,6 +1065,71 @@
         const fg = document.getElementById('fSocGrupo');
         if (fg) fg.addEventListener('change', e => { uiState.sociosGrupo = e.target.value; renderSocios(el); });
         document.getElementById('btnAddSocio').onclick = () => openSocioModal(null);
+        document.getElementById('inpImportSociosCsv').onchange = (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = (ev) => {
+            const text = String(ev.target.result || '').replace(/^\uFEFF/, '');
+            const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+            if (lines.length < 2) { toast('El CSV está vacío.', 'error'); return; }
+            const delim = lines[0].includes(';') ? ';' : ',';
+            const parseRow = (line) => {
+              const out = []; let cur = ''; let inQ = false;
+              for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') { if (inQ && line[i+1] === '"') { cur += '"'; i++; } else inQ = !inQ; }
+                else if (ch === delim && !inQ) { out.push(cur.trim()); cur = ''; }
+                else cur += ch;
+              }
+              out.push(cur.trim());
+              return out;
+            };
+            const headers = parseRow(lines[0]).map(h => h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
+            const col = (...names) => headers.findIndex(h => names.some(n => h === n));
+            const iId = col('id'), iNro = col('nro socio', 'nro_socio'), iAp = col('apellido'), iNo = col('nombre'),
+                  iDni = col('dni'), iCat = col('categoria'), iEst = col('estado'), iCel = col('celular'),
+                  iEm = col('email'), iFp = col('forma pago', 'forma_pago'), iApto = col('apto medico', 'apto_medico'),
+                  iFnac = col('fecha_nac'), iDom = col('domicilio'), iCob = col('cobertura');
+            let added = 0;
+            const existing = new Set(db.socios.map(x => x.nroSocio));
+            for (let i = 1; i < lines.length; i++) {
+              const r = parseRow(lines[i]);
+              const ap = iAp >= 0 ? r[iAp] : '';
+              const no = iNo >= 0 ? r[iNo] : '';
+              if (!ap && !no) continue;
+              const nro = (iNro >= 0 && r[iNro]) ? r[iNro] : `${db.counters.socio++}-1`;
+              if (existing.has(nro)) continue;
+              db.socios.push({
+                id: (iId >= 0 && r[iId]) ? r[iId] : uid('soc'),
+                nroSocio: nro,
+                categoria: (iCat >= 0 && r[iCat]) ? r[iCat] : 'Activo',
+                apellido: ap,
+                nombre: no,
+                dni: iDni >= 0 ? (r[iDni] || '') : '',
+                fechaNac: iFnac >= 0 ? (r[iFnac] || '') : '',
+                celular: iCel >= 0 ? (r[iCel] || '') : '',
+                email: iEm >= 0 ? (r[iEm] || '') : '',
+                domicilio: iDom >= 0 ? (r[iDom] || '') : '',
+                formaPago: (iFp >= 0 && r[iFp]) ? r[iFp] : 'Efectivo',
+                estado: (iEst >= 0 && r[iEst]) ? r[iEst] : 'Activo',
+                cobertura: iCob >= 0 ? (r[iCob] || '') : '',
+                aptoMedico: (iApto >= 0 && r[iApto]) ? r[iApto] : 'No',
+                grupoTitularId: '',
+                parentesco: '',
+                esTitularGrupo: (iCat >= 0 && r[iCat] === 'Grupo Familiar'),
+                altaFecha: todayISO()
+              });
+              existing.add(nro);
+              added++;
+            }
+            saveDB();
+            toast(`Se importaron ${added} socios desde el CSV.`);
+            renderSocios(el);
+            lucide.createIcons();
+          };
+          reader.readAsText(file, 'utf-8');
+        };
         document.getElementById('btnExportSocios').onclick = () => {
           exportCSV('socios_clubes_sictm.csv',
             ['Nro Socio', 'Apellido', 'Nombre', 'DNI', 'Categoría', 'Estado', 'Celular', 'Email', 'Forma Pago', 'Apto Médico', 'Saldo'],
@@ -2580,6 +2700,7 @@
                   ${supaClient ? `<button type="button" id="btnSupaDisconnect" class="btn-danger text-xs">Desconectar</button>` : ''}
                 </div>
               </form>
+              ${lastSupaError ? `<div class="text-xs text-red-800 bg-red-50 border border-red-200 rounded-lg p-3"><strong>Detalle del error de Supabase:</strong> ${esc(lastSupaError)}<div class="mt-1 text-[11px]">Si dice que la tabla no existe, ejecutá <code>supabase_schema.sql</code> en <strong>SQL Editor → Run</strong> de tu proyecto en Supabase.</div></div>` : ''}
               <div class="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
                 <strong>Pasos previos:</strong> Creá un proyecto gratis en <code>supabase.com</code>, pegá y ejecutá el archivo <code>supabase_schema.sql</code> en <strong>SQL Editor</strong>, y luego copiá <strong>Project URL</strong> y <strong>anon key</strong> desde <strong>Project Settings → API</strong>.
               </div>
