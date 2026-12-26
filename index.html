@@ -144,9 +144,33 @@
       gap: 0.5rem;
     }
     @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
       .no-print { display: none !important; }
-      body { background: #fff !important; }
-      .print-area { display: block !important; box-shadow: none !important; border: none !important; }
+      body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+      body.printing-modal #appShell,
+      body.printing-modal #loginScreen,
+      body.printing-modal #toastContainer { display: none !important; }
+      body.printing-modal #modalOverlay {
+        display: block !important;
+        position: static !important;
+        inset: auto !important;
+        background: #fff !important;
+        padding: 0 !important;
+      }
+      body.printing-modal #modalBox {
+        max-width: none !important;
+        max-height: none !important;
+        border: none !important;
+        box-shadow: none !important;
+        overflow: visible !important;
+      }
+      body.printing-modal #modalBox > div:first-child,
+      body.printing-modal #modalFooter { display: none !important; }
+      body.printing-modal #modalBody {
+        padding: 0.75rem !important;
+        overflow: visible !important;
+      }
+      .print-area { display: block !important; box-shadow: none !important; margin: 0 auto !important; }
     }
   </style>
 </head>
@@ -257,7 +281,7 @@
   </div>
 
   <!-- MODAL -->
-  <div id="modalOverlay" class="no-print fixed inset-0 bg-slate-900/50 z-50 hidden items-center justify-center p-3 sm:p-4">
+  <div id="modalOverlay" class="fixed inset-0 bg-slate-900/50 z-50 hidden items-center justify-center p-3 sm:p-4">
     <div id="modalBox" class="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
       <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
         <h3 id="modalTitle" class="text-sm sm:text-base font-bold text-navy">Modal</h3>
@@ -1473,7 +1497,7 @@
             </div>
           </div>`,
           `${waLink ? `<a href="${waLink}" target="_blank" rel="noopener" class="btn-teal text-xs">Enviar por WhatsApp</a>` : ''}
-           <button type="button" class="btn-primary text-xs" onclick="window.print()"><i data-lucide="printer" class="w-3.5 h-3.5"></i> Imprimir / PDF</button>
+           <button type="button" class="btn-primary text-xs" onclick="window.__printModal()"><i data-lucide="printer" class="w-3.5 h-3.5"></i> Imprimir / PDF</button>
            <button type="button" class="btn-secondary text-xs" onclick="window.__closeModal()">Cerrar</button>`,
           'max-w-md'
         );
@@ -2413,7 +2437,7 @@
             ${r.descripcion ? `<div class="text-xs text-slate-600"><strong>Observaciones:</strong> ${esc(r.descripcion)}</div>` : ''}
           </div>`,
           `<button class="btn-secondary" onclick="window.__closeModal()">Cerrar</button>
-           <button class="btn-primary" onclick="window.print()"><i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Guardar PDF</button>`
+           <button class="btn-primary" onclick="window.__printModal()"><i data-lucide="printer" class="w-4 h-4"></i> Imprimir / Guardar PDF</button>`
         );
       };
 
@@ -2861,7 +2885,7 @@
                 <input id="repD2" type="date" class="input-ctrl text-xs" value="${d2}" />
               </div>
             </div>
-            <button type="button" class="btn-primary text-xs" onclick="window.print()"><i data-lucide="printer" class="w-3.5 h-3.5"></i> Imprimir / PDF</button>
+            <button type="button" class="btn-primary text-xs" onclick="window.__printModal()"><i data-lucide="printer" class="w-3.5 h-3.5"></i> Imprimir / PDF</button>
           </div>
           <div class="card p-5 print-area">
             <div class="flex justify-between items-start border-b border-slate-200 pb-3 mb-4">
@@ -3243,6 +3267,18 @@
         lucide.createIcons();
       };
 
+      window.__printModal = () => {
+        const ov = document.getElementById('modalOverlay');
+        if (ov && !ov.classList.contains('hidden')) {
+          document.body.classList.add('printing-modal');
+          setTimeout(() => {
+            window.print();
+            setTimeout(() => document.body.classList.remove('printing-modal'), 300);
+          }, 80);
+        } else {
+          window.print();
+        }
+      };
       window.__closeModal = closeModal;
       window.__go = navigate;
 
