@@ -8,6 +8,8 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -630,6 +632,14 @@
           },
           catalogos: {
             categorias: ['Activo', 'Adherente', 'Cadete', 'Vitalicio', 'Grupo Familiar', 'No Socio'],
+            cuotasCategoria: {
+              'Activo': 15000,
+              'Adherente': 12000,
+              'Cadete': 8000,
+              'Vitalicio': 0,
+              'Grupo Familiar': 28000,
+              'No Socio': 0
+            },
             actividades: [
               { id: 'act-futbol', nombre: 'Fútbol', divisiones: ['Plantel Superior', 'Juveniles', 'Infantiles'], cuotaBase: 20000, concesionario: 0 },
               { id: 'act-hockey', nombre: 'Hockey', divisiones: ['Plantel Superior - A', 'Intermedia', 'Inferiores'], cuotaBase: 25000, concesionario: 0 },
@@ -831,6 +841,7 @@
       }
 
       function closeModal() {
+        stopQrScanner();
         const ov = document.getElementById('modalOverlay');
         ov.classList.add('hidden');
         ov.classList.remove('flex');
@@ -1163,6 +1174,7 @@
                         <td class="font-semibold whitespace-nowrap ${saldo > 0 ? 'text-red-700' : 'text-emerald-700'}">${fmtMoney(saldo)}</td>
                         <td class="text-right whitespace-nowrap space-x-1">
                           <button type="button" class="btn-secondary py-1 px-2 text-[11px]" onclick="window.__viewSocio('${s.id}')">Ver</button>
+                          <button type="button" class="btn-teal py-1 px-2 text-[11px]" onclick="window.__carnetSocio('${s.id}')">Carnet</button>
                           <button type="button" class="btn-primary py-1 px-2 text-[11px]" onclick="window.__editSocio('${s.id}')">Editar</button>
                           <button type="button" class="btn-danger py-1 px-2 text-[11px]" onclick="window.__delSocio('${s.id}')">Eliminar</button>
                         </td>
@@ -1416,10 +1428,127 @@
                 ${comps.map(c => `<tr><td>${fmtDate(c.fecha)}</td><td class="font-mono">${esc(c.numero)}</td><td>${esc(c.descripcion)}</td><td>${fmtMoney(c.importe)}</td><td class="font-semibold">${fmtMoney(c.importe - (c.cobrado || 0))}</td></tr>`).join('')}
               </tbody></table></div>`}
           </div>`,
-          `<button class="btn-secondary" onclick="window.__closeModal()">Cerrar</button>
+          `<button class="btn-primary" onclick="window.__carnetSocio('${s.id}')">Carnet Digital / QR</button>
+           <button class="btn-secondary" onclick="window.__closeModal()">Cerrar</button>
            ${hasPerm('ingresos') ? `<button class="btn-teal" onclick="window.__closeModal(); window.__irACobrar('${s.id}')">Registrar Cobro</button>` : ''}`
         );
       };
+      window.__carnetSocio = id => {
+        const s = getSocioById(id);
+        if (!s) return;
+        const logoSrc = document.getElementById('sidebarLogo').src;
+        const qrPayload = `SICTM|${s.id}|${s.nroSocio}`;
+        const saldo = getSocioSaldo(s.id);
+        const waMsg = encodeURIComponent(`Carnet Digital — ${db.club.nombre}\nSocio: ${s.apellido}, ${s.nombre}\nN° Socio: ${s.nroSocio}\nCategoría: ${s.categoria}\nEstado: ${s.estado}\nCódigo QR: ${qrPayload}`);
+        const waLink = s.celular ? `https://wa.me/${s.celular.replace(/\D/g, '')}?text=${waMsg}` : '';
+        openModal(`Carnet Digital — ${s.apellido}, ${s.nombre}`, `
+          <div class="print-area max-w-sm mx-auto rounded-2xl overflow-hidden border-2 border-[#0f2b46] shadow-lg bg-white">
+            <div class="bg-[#0f2b46] text-white px-4 py-3 flex items-center gap-3">
+              <div class="bg-[#f4f4f1] rounded-lg p-1 shrink-0">
+                <img src="${logoSrc}" alt="CTM" class="h-10 w-10 object-contain" />
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs uppercase tracking-wider text-sky-200 font-bold">Carnet de Socio</div>
+                <div class="text-sm font-extrabold truncate">${esc(db.club.nombre)}</div>
+              </div>
+            </div>
+            <div class="p-4 flex flex-col items-center text-center space-y-3">
+              <div>
+                <div class="text-lg font-extrabold text-navy leading-tight">${esc(s.apellido)}, ${esc(s.nombre)}</div>
+                <div class="font-mono text-xs font-bold text-slate-600 mt-0.5">N° Socio: ${esc(s.nroSocio)} · DNI: ${esc(s.dni || '-')}</div>
+              </div>
+              <div class="flex flex-wrap justify-center gap-1.5">
+                <span class="badge bg-slate-100 text-slate-800">${esc(s.categoria)}</span>
+                <span class="badge ${s.estado === 'Activo' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">${esc(s.estado)}</span>
+                <span class="badge ${s.aptoMedico === 'Sí' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">Apto: ${esc(s.aptoMedico || 'No')}</span>
+              </div>
+              <div id="carnetQrBox" class="p-2.5 bg-white border border-slate-200 rounded-xl inline-block"></div>
+              <div class="text-[10px] font-mono text-slate-400 break-all">${esc(qrPayload)}</div>
+              <div class="text-[11px] font-semibold ${saldo <= 0 ? 'text-emerald-700' : 'text-red-700'}">
+                ${saldo <= 0 ? 'Cuota al día — Acceso Habilitado' : `Saldo pendiente: ${fmtMoney(saldo)}`}
+              </div>
+            </div>
+            <div class="bg-slate-100 px-4 py-1.5 text-[10px] text-center text-slate-500 font-medium border-t border-slate-200">
+              CLUBES SICTM · Soluciones Informática CTM
+            </div>
+          </div>`,
+          `${waLink ? `<a href="${waLink}" target="_blank" rel="noopener" class="btn-teal text-xs">Enviar por WhatsApp</a>` : ''}
+           <button type="button" class="btn-primary text-xs" onclick="window.print()"><i data-lucide="printer" class="w-3.5 h-3.5"></i> Imprimir / PDF</button>
+           <button type="button" class="btn-secondary text-xs" onclick="window.__closeModal()">Cerrar</button>`,
+          'max-w-md'
+        );
+        const box = document.getElementById('carnetQrBox');
+        if (box && typeof QRCode !== 'undefined') {
+          box.innerHTML = '';
+          new QRCode(box, { text: qrPayload, width: 156, height: 156, colorDark: '#0f2b46', colorLight: '#ffffff', correctLevel: QRCode.CorrectLevel.M });
+        } else if (box) {
+          box.innerHTML = '<div class="text-xs text-red-600 p-2">No se pudo cargar el generador QR.</div>';
+        }
+      };
+
+      let qrScannerInstance = null;
+      function stopQrScanner() {
+        if (qrScannerInstance) {
+          const inst = qrScannerInstance;
+          qrScannerInstance = null;
+          try { inst.stop().then(() => inst.clear()).catch(() => {}); } catch (e) {}
+        }
+      }
+
+      window.__openQrScanner = () => {
+        if (typeof Html5Qrcode === 'undefined') {
+          toast('El lector de cámara QR no está disponible sin conexión.', 'error');
+          return;
+        }
+        openModal('Escanear Carnet QR', `
+          <div class="space-y-3">
+            <div id="qrReaderEl" class="w-full rounded-xl overflow-hidden bg-slate-900 min-h-[240px]"></div>
+            <p class="text-xs text-slate-600 text-center">Apuntá la cámara al código QR del carnet digital del socio.</p>
+          </div>`,
+          `<button type="button" class="btn-secondary" id="qrCancelBtn">Cerrar Cámara</button>`,
+          'max-w-md'
+        );
+        document.getElementById('qrCancelBtn').onclick = () => { stopQrScanner(); closeModal(); };
+        setTimeout(() => {
+          try {
+            qrScannerInstance = new Html5Qrcode('qrReaderEl');
+            qrScannerInstance.start(
+              { facingMode: 'environment' },
+              { fps: 10, qrbox: { width: 220, height: 220 } },
+              (decodedText) => {
+                stopQrScanner();
+                closeModal();
+                const raw = String(decodedText || '').trim();
+                let found = null;
+                if (raw.startsWith('SICTM|')) {
+                  const parts = raw.split('|');
+                  const sid = parts[1] || '';
+                  const nro = parts[2] || '';
+                  found = db.socios.find(x => x.id === sid || x.nroSocio === nro);
+                } else {
+                  found = db.socios.find(x => x.id === raw || x.nroSocio === raw || (x.dni && x.dni === raw));
+                }
+                if (found) {
+                  toast(`QR leído: ${found.apellido}, ${found.nombre}`);
+                  window.__selectPorteria(found.id);
+                } else {
+                  toast('QR leído, pero el socio no se encontró en el padrón.', 'error');
+                }
+              },
+              () => {}
+            ).catch((err) => {
+              toast('No se pudo abrir la cámara. Revisá los permisos del navegador.', 'error');
+              stopQrScanner();
+              closeModal();
+            });
+          } catch (e) {
+            toast('Error al iniciar el escáner QR.', 'error');
+            stopQrScanner();
+            closeModal();
+          }
+        }, 150);
+      };
+
       window.__delSocio = id => {
         const s = getSocioById(id);
         if (!s) return;
@@ -1827,6 +1956,7 @@
               <div class="text-xs text-slate-600 font-medium">${list.length} comprobante(s) encontrados</div>
               <div class="flex flex-wrap gap-2">
                 <button type="button" id="btnExpCred" class="btn-secondary text-xs"><i data-lucide="download" class="w-3.5 h-3.5"></i> Exportar CSV</button>
+                <button type="button" id="btnEmitirMasivo" class="btn-primary text-xs"><i data-lucide="layers" class="w-3.5 h-3.5"></i> Emitir Cuota Social Masiva</button>
                 <button type="button" id="btnAddCred" class="btn-teal text-xs"><i data-lucide="plus" class="w-3.5 h-3.5"></i> Nuevo Comprobante</button>
               </div>
             </div>
@@ -1878,6 +2008,153 @@
         document.getElementById('cDesde').onchange = e => { uiState.credDesde = e.target.value; renderCreditos(el); };
         document.getElementById('cHasta').onchange = e => { uiState.credHasta = e.target.value; renderCreditos(el); };
         document.getElementById('btnExpCred').onclick = () => exportCSV('creditos_clubes_sictm.csv', ['Fecha', 'Nro', 'Descripción', 'Importe', 'Cobrado', 'Saldo', 'Anulado'], list.map(c => [c.fecha, c.numero, c.descripcion, c.importe, c.cobrado || 0, Math.max(0, c.importe - (c.cobrado || 0)), c.anulado ? 'Sí' : 'No']));
+        function ensureCuotasCat() {
+          if (!db.catalogos.cuotasCategoria || typeof db.catalogos.cuotasCategoria !== 'object') {
+            db.catalogos.cuotasCategoria = {};
+          }
+          db.catalogos.categorias.forEach(cat => {
+            if (db.catalogos.cuotasCategoria[cat] === undefined) {
+              db.catalogos.cuotasCategoria[cat] = 0;
+            }
+          });
+        }
+
+        document.getElementById('btnEmitirMasivo').onclick = () => {
+          ensureCuotasCat();
+          const now = new Date();
+          const defMes = now.getMonth() + 1;
+          const defAnio = now.getFullYear();
+          const defVenc = `${defAnio}-${String(defMes).padStart(2, '0')}-10`;
+          const cats = db.catalogos.categorias.filter(c => c !== 'No Socio');
+
+          const body = `
+            <form id="masivoForm" class="space-y-4">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Mes</label>
+                  <select id="masMes" class="input-ctrl text-xs">
+                    ${MONTHS_FULL.map((m, idx) => `<option value="${idx + 1}" ${idx + 1 === defMes ? 'selected' : ''}>${m}</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Año</label>
+                  <input id="masAnio" type="number" class="input-ctrl text-xs" value="${defAnio}" min="2020" max="2040" />
+                </div>
+                <div>
+                  <label class="block text-xs font-semibold text-slate-700 mb-1">Vencimiento</label>
+                  <input id="masVenc" type="date" class="input-ctrl text-xs" value="${defVenc}" />
+                </div>
+              </div>
+              <div>
+                <div class="text-xs font-bold text-navy mb-2">Categorías a incluir y valor de cuota social</div>
+                <div class="border border-slate-200 rounded-lg divide-y divide-slate-100">
+                  ${cats.map(cat => {
+                    const val = Number(db.catalogos.cuotasCategoria[cat] || 0);
+                    return `<div class="px-3 py-2 flex items-center justify-between gap-3 text-xs">
+                      <label class="flex items-center gap-2 font-medium text-slate-800 cursor-pointer">
+                        <input type="checkbox" class="mas-cat-chk rounded" data-cat="${esc(cat)}" ${val > 0 ? 'checked' : ''} />
+                        <span>${esc(cat)}</span>
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-slate-400">${esc(db.club.moneda || '$')}</span>
+                        <input type="number" step="0.01" min="0" class="input-ctrl py-1 px-2 text-xs w-28 text-right mas-cat-val" data-cat="${esc(cat)}" value="${val}" />
+                      </div>
+                    </div>`;
+                  }).join('')}
+                </div>
+              </div>
+              <div id="masPreview" class="bg-sky-50 border border-sky-200 rounded-lg p-3 text-xs text-navy"></div>
+              <label class="flex items-center gap-2 text-xs text-slate-700">
+                <input type="checkbox" id="masSaveValues" checked class="rounded" />
+                Guardar estos valores como predeterminados en Configuración
+              </label>
+            </form>`;
+          const footer = `
+            <button type="button" class="btn-secondary" onclick="window.__closeModal()">Cancelar</button>
+            <button type="button" class="btn-teal" id="masConfirmBtn"><i data-lucide="layers" class="w-4 h-4"></i> Emitir Cuotas</button>`;
+          openModal('Emisión Masiva de Cuota Social', body, footer);
+
+          function calcPlan() {
+            const mes = Number(document.getElementById('masMes').value) || defMes;
+            const anio = Number(document.getElementById('masAnio').value) || defAnio;
+            const per = periodLabel(mes, anio);
+            const selected = {};
+            document.querySelectorAll('.mas-cat-chk').forEach(chk => {
+              if (chk.checked) {
+                const cat = chk.dataset.cat;
+                const valInp = document.querySelector(`.mas-cat-val[data-cat="${CSS.escape(cat)}"]`);
+                const amt = Number(valInp ? valInp.value : 0) || 0;
+                if (amt > 0) selected[cat] = amt;
+              }
+            });
+            const aEmitir = [];
+            let yaExistentes = 0;
+            db.socios.forEach(s => {
+              if (s.estado !== 'Activo') return;
+              if (s.grupoTitularId) return; // Los adherentes de grupo familiar no pagan cuota duplicada
+              const amt = selected[s.categoria];
+              if (!amt) return;
+              const descTag = `Cuota Social > ${per}`;
+              const dup = db.creditos.some(c => c.socioId === s.id && !c.anulado && c.origen === 'Cuota Social' && String(c.descripcion || '').startsWith(descTag));
+              if (dup) { yaExistentes++; return; }
+              aEmitir.push({ socio: s, amt, desc: `Cuota Social > ${per} > ${s.categoria}` });
+            });
+            const total = aEmitir.reduce((acc, x) => acc + x.amt, 0);
+            document.getElementById('masPreview').innerHTML =
+              `<strong>Período ${esc(per)}:</strong> Se van a emitir <strong>${aEmitir.length}</strong> comprobante(s) por un total de <strong>${fmtMoney(total)}</strong>.` +
+              (yaExistentes > 0 ? `<div class="mt-1 text-slate-600">Se saltearán automáticamente <strong>${yaExistentes}</strong> socio(s) que ya tienen la cuota de ${esc(per)} emitida.</div>` : '');
+            return { mes, anio, per, aEmitir, total };
+          }
+
+          document.getElementById('masMes').onchange = () => {
+            const m = String(document.getElementById('masMes').value).padStart(2, '0');
+            const y = document.getElementById('masAnio').value;
+            document.getElementById('masVenc').value = `${y}-${m}-10`;
+            calcPlan();
+          };
+          document.getElementById('masAnio').onchange = calcPlan;
+          document.querySelectorAll('.mas-cat-chk, .mas-cat-val').forEach(elx => {
+            elx.addEventListener('change', calcPlan);
+            elx.addEventListener('input', calcPlan);
+          });
+          calcPlan();
+
+          document.getElementById('masConfirmBtn').onclick = () => {
+            const plan = calcPlan();
+            if (document.getElementById('masSaveValues').checked) {
+              document.querySelectorAll('.mas-cat-val').forEach(inp => {
+                db.catalogos.cuotasCategoria[inp.dataset.cat] = Number(inp.value) || 0;
+              });
+            }
+            if (!plan.aEmitir.length) {
+              toast('No hay cuotas nuevas para emitir en ese período con las categorías elegidas.', 'info');
+              return;
+            }
+            const fechaEmi = `${plan.anio}-${String(plan.mes).padStart(2, '0')}-01`;
+            const venc = document.getElementById('masVenc').value || `${plan.anio}-${String(plan.mes).padStart(2, '0')}-10`;
+            plan.aEmitir.forEach(item => {
+              db.creditos.push({
+                id: uid('cred'),
+                socioId: item.socio.id,
+                fecha: fechaEmi,
+                vencimiento: venc,
+                documento: 'TKT-X',
+                numero: `0-${String(db.counters.credito++).padStart(6, '0')}`,
+                origen: 'Cuota Social',
+                descripcion: item.desc,
+                importe: item.amt,
+                cobrado: 0,
+                anulado: false
+              });
+            });
+            saveDB();
+            closeModal();
+            toast(`Se emitieron ${plan.aEmitir.length} cuotas sociales de ${plan.per} (${fmtMoney(plan.total)}).`);
+            renderCreditos(el);
+            lucide.createIcons();
+          };
+        };
+
         document.getElementById('btnAddCred').onclick = () => {
           openModal('Nuevo Comprobante (Crédito / TKT-X)', `
             <form id="credForm" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2273,6 +2550,7 @@
             <label class="block text-xs font-bold uppercase text-slate-500">Ingresante (buscar por nombre, apellido, N° socio o DNI)</label>
             <div class="flex gap-2">
               <input id="portInput" class="input-ctrl text-base py-2.5" placeholder="Ej: Pérez, 10-1 o 35123456..." value="${esc(uiState.portQuery)}" autofocus />
+              <button type="button" id="portScanBtn" class="btn-teal shrink-0"><i data-lucide="qr-code" class="w-4 h-4"></i> Escanear QR</button>
               <button type="button" id="portClear" class="btn-secondary">Limpiar</button>
             </div>
             ${matches.length > 0 ? `
@@ -2338,6 +2616,7 @@
           ni.focus();
           ni.setSelectionRange(ni.value.length, ni.value.length);
         };
+        document.getElementById('portScanBtn').onclick = () => window.__openQrScanner();
         document.getElementById('portClear').onclick = () => { uiState.portQuery = ''; uiState.portSelectedId = ''; renderPorteria(el); };
       }
       window.__selectPorteria = id => {
@@ -2679,6 +2958,21 @@
                 </div>
               </div>
               <div class="card p-4 space-y-3">
+                <div class="border-b border-slate-200 pb-3 mb-2">
+                  <div class="flex items-center justify-between mb-2">
+                    <h4 class="font-bold text-sm text-navy">Valor de Cuota Social por Categoría</h4>
+                    <button type="button" id="saveCuotasCatBtn" class="btn-teal py-1 px-2 text-xs">Guardar Valores</button>
+                  </div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    ${db.catalogos.categorias.map(cat => {
+                      const val = (db.catalogos.cuotasCategoria && db.catalogos.cuotasCategoria[cat] !== undefined) ? db.catalogos.cuotasCategoria[cat] : 0;
+                      return `<div class="flex items-center justify-between gap-2 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs">
+                        <span class="font-medium text-slate-700">${esc(cat)}</span>
+                        <input type="number" step="0.01" min="0" class="input-ctrl py-1 px-2 text-xs w-24 text-right cfg-cuota-inp" data-cat="${esc(cat)}" value="${val}" />
+                      </div>`;
+                    }).join('')}
+                  </div>
+                </div>
                 <h4 class="font-bold text-sm text-navy">Listas Operativas (separar con coma)</h4>
                 <div><label class="block text-xs font-semibold mb-1">Categorías de Socios</label><input id="catList" class="input-ctrl text-xs" value="${esc(db.catalogos.categorias.join(', '))}" /></div>
                 <div><label class="block text-xs font-semibold mb-1">Espacios para Alquiler</label><input id="espList" class="input-ctrl text-xs" value="${esc(db.catalogos.espacios.join(', '))}" /></div>
@@ -2687,6 +2981,14 @@
                 <button id="saveListsBtn" class="btn-primary text-xs">Guardar Listas</button>
               </div>
             </div>`;
+          document.getElementById('saveCuotasCatBtn').onclick = () => {
+            if (!db.catalogos.cuotasCategoria) db.catalogos.cuotasCategoria = {};
+            document.querySelectorAll('.cfg-cuota-inp').forEach(inp => {
+              db.catalogos.cuotasCategoria[inp.dataset.cat] = Number(inp.value) || 0;
+            });
+            saveDB();
+            toast('Valores de cuota social actualizados.');
+          };
           document.getElementById('saveListsBtn').onclick = () => {
             const split = id => document.getElementById(id).value.split(',').map(x => x.trim()).filter(Boolean);
             db.catalogos.categorias = split('catList');
