@@ -373,6 +373,124 @@
             updated_at: new Date().toISOString()
           });
           if (error) throw error;
+
+          // Sincronizar también cada tabla SQL individual para que se vean en Table Editor
+          const syncErrs = [];
+          const runUpsert = async (tbl, rows) => {
+            if (!rows || !rows.length) return;
+            const res = await supaClient.from(tbl).upsert(rows, { onConflict: 'id' });
+            if (res.error) syncErrs.push(`${tbl}: ${res.error.message}`);
+          };
+
+          await runUpsert('socios', db.socios.map(x => ({
+            id: x.id,
+            nro_socio: x.nroSocio || '',
+            categoria: x.categoria || 'Activo',
+            apellido: x.apellido || '',
+            nombre: x.nombre || '',
+            dni: x.dni || '',
+            fecha_nac: x.fechaNac || null,
+            celular: x.celular || '',
+            email: x.email || '',
+            domicilio: x.domicilio || '',
+            forma_pago: x.formaPago || 'Efectivo',
+            estado: x.estado || 'Activo',
+            cobertura: x.cobertura || '',
+            apto_medico: x.aptoMedico || 'No',
+            grupo_titular_id: x.grupoTitularId || null,
+            parentesco: x.parentesco || '',
+            es_titular_grupo: !!x.esTitularGrupo,
+            alta_fecha: x.altaFecha || todayISO(),
+            updated_at: new Date().toISOString()
+          })));
+
+          await runUpsert('actividades', db.catalogos.actividades.map(a => ({
+            id: a.id,
+            nombre: a.nombre || '',
+            divisiones: Array.isArray(a.divisiones) ? a.divisiones : ['General'],
+            cuota_base: Number(a.cuotaBase) || 0,
+            concesionario_pct: Number(a.concesionario) || 0
+          })));
+
+          const socioIds = new Set(db.socios.map(x => x.id));
+          const actIds = new Set(db.catalogos.actividades.map(a => a.id));
+
+          await runUpsert('novedades', db.novedades
+            .filter(n => (!n.socioId || socioIds.has(n.socioId)) && (!n.actividadId || actIds.has(n.actividadId)))
+            .map(n => ({
+              id: n.id,
+              actividad_id: n.actividadId || null,
+              mes: Number(n.mes) || 1,
+              anio: Number(n.anio) || new Date().getFullYear(),
+              socio_id: n.socioId || null,
+              division: n.division || '',
+              concepto: n.concepto || '',
+              precio: Number(n.precio) || 0,
+              ajuste_pct: Number(n.ajustePct) || 0,
+              total: Number(n.total) || 0,
+              renovacion_auto: !!n.renovacionAuto,
+              credito_id: n.creditoId || null
+            })));
+
+          await runUpsert('reservas', db.reservas.map(r => ({
+            id: r.id,
+            codigo: r.codigo || '',
+            espacio: r.espacio || '',
+            fecha: r.fecha || todayISO(),
+            desde: r.desde || '00:00',
+            hasta: r.hasta || '01:00',
+            socio_id: (r.socioId && socioIds.has(r.socioId)) ? r.socioId : null,
+            reservado_por: r.reservadoPor || '',
+            importe: Number(r.importe) || 0,
+            estado: r.estado || 'Activa',
+            credito_id: r.creditoId || null,
+            usuario: r.usuario || ''
+          })));
+
+          await runUpsert('creditos', db.creditos.map(c => ({
+            id: c.id,
+            socio_id: (c.socioId && socioIds.has(c.socioId)) ? c.socioId : null,
+            cliente_libre: c.clienteLibre || '',
+            fecha: c.fecha || todayISO(),
+            vencimiento: c.vencimiento || c.fecha || todayISO(),
+            documento: c.documento || 'TKT-X',
+            numero: c.numero || '',
+            origen: c.origen || 'Cuota Social',
+            actividad_id: c.actividadId || null,
+            descripcion: c.descripcion || '',
+            importe: Number(c.importe) || 0,
+            cobrado: Number(c.cobrado) || 0,
+            anulado: !!c.anulado
+          })));
+
+          await runUpsert('ingresos', db.ingresos.map(i => ({
+            id: i.id,
+            numero: i.numero || '',
+            socio_id: (i.socioId && socioIds.has(i.socioId)) ? i.socioId : null,
+            fecha_cobro: i.fechaCobro || todayISO(),
+            medio_pago: i.medioPago || 'Efectivo',
+            cobrador: i.cobrador || '',
+            caja: i.caja || 'Administración',
+            descripcion: i.descripcion || '',
+            usuario: i.usuario || '',
+            items: Array.isArray(i.items) ? i.items : [],
+            total: Number(i.total) || 0
+          })));
+
+          await runUpsert('deudas', db.deudas.map(d => ({
+            id: d.id,
+            proveedor: d.proveedor || '',
+            fecha: d.fecha || todayISO(),
+            documento: d.documento || 'Ticket-X',
+            numero: d.numero || '',
+            importe: Number(d.importe) || 0,
+            pagado: Number(d.pagado) || 0,
+            descripcion: d.descripcion || ''
+          })));
+
+          if (syncErrs.length) {
+            throw new Error(syncErrs.join(' | '));
+          }
           lastSupaError = '';
           supaStatus = 'connected';
           updateCloudBadge();
